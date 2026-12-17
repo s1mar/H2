@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000}canvas{display:block;width:540px;height:960px}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+// ===== Timing =====
+const BPM = 75, BEAT = 60 / BPM, BAR = BEAT * 4;
+const DURATION = BAR * 11 + 1;
+const W = 1080, H = 1920, GROUND = 1480;
+const c = document.getElementById('c'), g = c.getContext('2d');
+
+// ===== Seeded random =====
+function rng(seed){ return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = rng(1337);
+const clamp = (x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const ease = x => 1 - Math.pow(1 - clamp(x), 3);
+const back = x => { x = clamp(x); const s = 2.2; return 1 + (s+1)*Math.pow(x-1,3) + s*Math.pow(x-1,2); };
+
+// ===== World =====
+const RED = '#e5001c', INK = '#0a0a0c';
+function makeLayer(n, minH, maxH, minW, maxW, seed){
+  const r = rng(seed), arr = []; let x = 0;
+  for (let i = 0; i < n; i++){
+    const w = minW + r()*(maxW-minW), h = minH + r()*(maxH-minH);
+    const wins = [];
+    for (let wy = 40; wy < h - 40; wy += 70) for (let wx = 25; wx < w - 35; wx += 55)
+      if (r() < 0.32) wins.push([wx, wy, r() < 0.15 ? RED : (r()<0.5 ? '#ffd9a0' : '#9fd4ff'), r()]);
+    arr.push({x, w, h, wins, sign: r() < 0.25 ? r() : -1});
+    x += w + r()*20;
+  }
+  return {arr, len: x};
+}
+const far = makeLayer(40, 500, 1100, 140, 260, 7);
+const mid = makeLayer(40, 350, 800, 180, 320, 99);
+const drops = Array.from({length: 520}, () => ({x: R()*W*1.4 - 200, y: R()*H, s: 2600 + R()*1800, l: 40 + R()*70, w: 1 + R()*2.2, a: 0.15 + R()*0.45}));
+const splashes = Array.from({length: 60}, () => ({x: R()*W, p: R(), sp: 0.6 + R()*0.8}));
+
+// ===== Lyrics (original lines) =====
+// each: [startBar, lines]
+const LYRICS = [
+  [1, ['I WEAR A FACE', "THAT ISN'T MINE"]],
+  [3, ['SMILE FOR THE CROWD', 'DROWN IN THE NOISE']],
+  [5, ['BUT THE RAIN', 'SEES THROUGH ME']],
+  [7, ['ONE DAY', "I'LL TAKE IT OFF"]],
+  [9, ['WHO ARE YOU', 'BENEATH IT?']],
+];
+const FONTS = ['900 {s}px "DejaVu Sans"', 'bold {s}px "DejaVu Serif"', 'bold {s}px "DejaVu Sans Mono"', 'bold italic {s}px "DejaVu Serif"'];
+const tileStyle = {};
+function tileFor(key){
+  if (tileStyle[key]) return tileStyle[key];
+  const r = rng([...key].reduce((a,ch)=>a*31+ch.charCodeAt(0)|0, 17));
+  const k = r();
+  const st = {
+    font: FONTS[Math.floor(r()*FONTS.length)],
+    bg: k < 0.45 ? '#fff' : k < 0.8 ? INK : RED,
+    rot: (r()-0.5)*0.35, dy: (r()-0.5)*24, scale: 0.85 + r()*0.35,
+  };
+  st.fg = st.bg === '#fff' ? (r()<0.5?INK:RED) : '#fff';
+  return tileStyle[key] = st;
+}
+
+// ===== Drawing helpers =====
+function sky(t){
+  const gr = g.createLinearGradient(0,0,0,GROUND);
+  gr.addColorStop(0,'#050510'); gr.addColorStop(0.6,'#140b1e'); gr.addColorStop(1,'#2a0c16');
+  g.fillStyle = gr; g.fillRect(0,0,W,GROUND);
+}
+function buildings(layer, scroll, base, col, winAlpha, t){
+  const off = scroll % layer.len;
+  for (let rep = -1; rep < 2; rep++){
+    for (const b of layer.arr){
+      const x = b.x - off + rep*layer.len;
+      if (x > W || x + b.w < 0) continue;
+      g.fillStyle = col; g.fillRect(x, base - b.h, b.w, b.h);
+      for (const [wx, wy, wc, ph] of b.wins){
+        const flick = 0.75 + 0.25*Math.sin(t*3 + ph*40);
+        g.globalAlpha = winAlpha * flick; g.fillStyle = wc;
+        g.fillRect(x + wx, base - b.h + wy, 22, 32);
+      }
+      g.globalAlpha = 1;
+      if (b.sign >= 0 && winAlpha > 0.5){
+        // neon vertical sign
+        const on = Math.sin(t*7 + b.sign*20) > -0.85 ? 1 : 0.2;
+        g.save(); g.shadowColor = RED; g.shadowBlur = 30*on;
+        g.strokeStyle = `rgba(255,40,60,${0.9*on})`; g.lineWidth = 6;
+        g.strokeRect(x + b.w - 50, base - b.h + 60, 34, 200);
+        g.restore();
+      }
+    }
+  }
+}
+function street(t, scroll, pulse){
+  const gr = g.createLinearGradient(0,GROUND,0,H);
+  gr.addColorStop(0,'#16070d'); gr.addColorStop(1,'#020203');
+  g.fillStyle = gr; g.fillRect(0,GROUND,W,H-GROUND);
+  // reflection: flipped copy of the upper area, squashed
+  g.save(); g.globalAlpha = 0.28 + pulse*0.1;
+  g.translate(0, GROUND*2); g.scale(1,-1);
+  g.drawImage(c, 0, GROUND-420, W, 420, 0, GROUND-420, W, 420);
+  g.restore();
+  // ripples on wet ground
+  g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 2;
+  for (let i = 0; i < 14; i++){
+    const y = GROUND + 30 + i*i*2.6;
+    const x = ((i*173 - scroll*1.2) % W + W) % W;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + 90 + i*10, y); g.stroke();
+  }
+  g.fillStyle = 'rgba(229,0,28,0.55)'; g.fillRect(0, GROUND, W, 4);
+}
+function lampposts(scroll, t){
+  const spacing = 900;
+  for (let i = -1; i < 3; i++){
+    const x = i*spacing - (scroll*1.6 % spacing) + 200;
+    g.fillStyle = '#050506'; g.fillRect(x, GROUND - 900, 16, 900);
+    g.fillRect(x, GROUND - 900, 120, 12);
+    const gl = g.createRadialGradient(x+110, GROUND-880, 5, x+110, GROUND-880, 380);
+    gl.addColorStop(0,'rgba(255,220,170,0.45)'); gl.addColorStop(1,'rgba(255,220,170,0)');
+    g.fillStyle = gl; g.beginPath(); g.moveTo(x+90, GROUND-885); g.lineTo(x-140, GROUND); g.lineTo(x+380, GROUND); g.closePath(); g.fill();
+    g.fillStyle = '#ffe2b0'; g.fillRect(x+95, GROUND-890, 30, 8);
+  }
+}
+
+// Original figure: hooded coat, hands in pockets, walking one step per beat.
+function figure(t, x, s, maskT){
+  const ph = (t / BEAT) * Math.PI;          // one step per beat
+  const bob = Math.abs(Math.sin(ph)) * 10;
+  g.save(); g.translate(x, GROUND); g.scale(s, s);
+  const legSwing = Math.sin(ph) * 0.45;
+  const leg = (ang, shade) => {
+    g.save(); g.translate(0, -330 + bob); g.rotate(ang);
+    g.fillStyle = shade; g.fillRect(-22, 0, 44, 170);
+    g.translate(0, 165); g.rotate(-Math.max(0, ang)*1.1 + 0.15);
+    g.fillRect(-20, 0, 40, 165);
+    g.fillRect(-20, 150, 66, 22);       // shoe
+    g.restore();
+  };
+  leg(-legSwing, '#0b0b10');
+  // coat
+  g.translate(0, bob);
+  g.fillStyle = '#121218';
+  g.beginPath(); g.moveTo(-70, -640); g.quadraticCurveTo(-95, -420, -80, -300);
+  g.lineTo(85, -300); g.quadraticCurveTo(95, -460, 70, -640); g.closePath(); g.fill();
+  // red rim light (from neon behind)
+  g.strokeStyle = RED; g.lineWidth = 5; g.beginPath(); g.moveTo(-70, -640); g.quadraticCurveTo(-95,-420,-80,-300); g.stroke();
+  // arm in pocket
+  g.fillStyle = '#0d0d12';
+  g.beginPath(); g.ellipse(10 + Math.sin(ph)*8, -490, 32, 130, 0.12, 0, Math.PI*2); g.fill();
+  // hood + head (head slightly down)
+  g.save(); g.translate(5, -690); g.rotate(0.18);
+  g.fillStyle = '#16161d';
+  g.beginPath(); g.ellipse(0, 0, 82, 95, 0, 0, Math.PI*2); g.fill();
+  g.strokeStyle = RED; g.lineWidth = 5; g.beginPath(); g.arc(0,0,86,Math.PI*0.8,Math.PI*1.6); g.stroke();
+  // face shadow + mask (a plain white half-mask; falls away at the end)
+  g.fillStyle = '#050507'; g.beginPath(); g.ellipse(40, 15, 40, 58, 0, 0, Math.PI*2); g.fill();
+  if (maskT < 1){
+    const fall = ease(maskT);
+    g.save(); g.translate(55 + fall*120, 0 + fall*620); g.rotate(fall*2.4);
+    g.globalAlpha = 1 - clamp((maskT-0.7)/0.3);
+    g.fillStyle = '#f4f1ea';
+    g.beginPath(); g.moveTo(-30,-20); g.quadraticCurveTo(10,-40,40,-18); g.quadraticCurveTo(45,15,25,22); g.quadraticCurveTo(5,10,-25,20); g.closePath(); g.fill();
+    g.fillStyle = '#050507'; g.beginPath(); g.ellipse(20, -6, 10, 6, -0.2, 0, Math.PI*2); g.fill();
+    g.restore();
+  } else {
+    // eye glint once the mask is gone
+    g.fillStyle = RED; g.shadowColor = RED; g.shadowBlur = 25;
+    g.beginPath(); g.ellipse(58, -4, 9, 4, -0.15, 0, Math.PI*2); g.fill(); g.shadowBlur = 0;
+  }
+  g.restore();
+  g.restore();
+  // front leg drawn after coat
+  g.save(); g.translate(x, GROUND); g.scale(s, s); leg(legSwing, '#15151c'); g.restore();
+}
+
+function rain(t, slant, alpha){
+  g.save(); g.lineCap = 'round';
+  for (const d of drops){
+    const y = (d.y + d.s * t) % (H + 200) - 100;
+    const x = d.x + y * slant;
+    g.strokeStyle = `rgba(200,215,255,${d.a*alpha})`; g.lineWidth = d.w;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + d.l*slant, y + d.l); g.stroke();
+  }
+  // splashes on the street
+  for (const s of splashes){
+    const p = (t * s.sp + s.p) % 1;
+    const y = GROUND + 40 + (s.x * 7 % 380);
+    g.strokeStyle = `rgba(220,230,255,${0.35*(1-p)})`; g.lineWidth = 2;
+    g.beginPath(); g.ellipse(s.x, y, 6 + p*40, 2 + p*9, 0, 0, Math.PI*2); g.stroke();
+  }
+  g.restore();
+}
+
+function halftone(alpha, col){
+  g.save(); g.globalAlpha = alpha; g.fillStyle = col;
+  for (let y = 0; y < H; y += 28) for (let x = (y/28)%2*14; x < W; x += 28){
+    const r = 2 + 8 * (y / H);
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI*2); g.fill();
+  }
+  g.restore();
+}
+
+// Ransom-note lyrics: every letter lands on an 8th note.
+function lyric(t){
+  for (const [bar, lines] of LYRICS){
+    const t0 = bar * BAR, end = t0 + BAR*2 - 0.15;
+    const isLast = bar === 9;
+    if (t < t0 - 0.1 || (!isLast && t > end + 0.4)) continue;
+    const outP = isLast ? 0 : clamp((t - end) / 0.35);
+    lines.forEach((line, li) => {
+      const lineStart = t0 + li * BAR;       // 2nd line drops one bar later
+      const size = line.length > 14 ? 92 : 118;
+      const chars = [...line];
+      // measure
+      const widths = chars.map((ch, i) => { const st = tileFor(bar+'-'+li+'-'+i); g.font = st.font.replace('{s}', size*st.scale); return ch === ' ' ? size*0.35 : g.measureText(ch).width + 26; });
+      const total = widths.reduce((a,b)=>a+b, 0);
+      const fit = Math.min(1, 940/total);
+      let x = W/2 - total*fit/2;
+      const baseY = 380 + li * 170;
+      const step = BEAT / 2;                 // 8th notes
+      const perChar = Math.min(step, (BAR*0.9) / chars.length);
+      chars.forEach((ch, i) => {
+        const w = widths[i];
+        const appear = lineStart + i * perChar;
+        const p = (t - appear) / 0.18;
+        if (p > 0 && ch !== ' '){
+          const st = tileFor(bar+'-'+li+'-'+i);
+          const sc = back(p) * (1 - outP);
+          const fs = size*st.scale;
+          g.save();
+          g.translate(x + w*fit/2 + outP * (li ? 1 : -1) * 900, baseY + st.dy);
+          g.rotate(st.rot + (1-ease(p))*0.6);
+          g.scale(sc*fit, sc*fit);
+          g.font = st.font.replace('{s}', fs);
+          g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(-w/2 + 8, -fs*0.62 + 10, w - 4, fs*1.12);
+          g.fillStyle = st.bg; g.fillRect(-w/2 + 2, -fs*0.62, w - 4, fs*1.12);
+          if (st.bg !== '#fff'){ g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(-w/2 + 2, -fs*0.62, w-4, fs*1.12); }
+          g.fillStyle = st.fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.fillText(ch, 0, fs*0.02);
+          g.restore();
+        }
+        x += w*fit;
+      });
+    });
+  }
+}
+
+// Diagonal red slash wipe between phrases
+function slash(t){
+  for (const bar of [1,3,5,7,9]){
+    const p = (t - (bar*BAR - 0.25)) / 0.5;
+    if (p <= 0 || p >= 1) continue;
+    const x = -W*0.6 + p * W*2.4;
+    g.save(); g.translate(x, H/2); g.rotate(-0.38);
+    g.fillStyle = RED; g.fillRect(-160, -H, 320, H*2);
+    g.fillStyle = INK; g.fillRect(170, -H, 40, H*2);
+    g.fillStyle = '#fff'; g.fillRect(-200, -H, 22, H*2);
+    g.restore();
+  }
+}
+
+function render(t){
+  const beatPos = t / BEAT;
+  const beatFrac = beatPos % 1;
+  const onBeat = Math.pow(1 - beatFrac, 4);                 // kick pulse
+  const downbeat = (Math.floor(beatPos) % 4 === 0) ? onBeat : 0;
+  const scroll = t * 260;
+  const finale = clamp((t - 9*BAR) / (BAR*0.5));
+  const maskT = clamp((t - 9*BAR - BEAT*1) / (BEAT*2.5));
+
+  // camera: slow push in, punch zoom on downbeats, tighter close-up in the "rain sees through me" section
+  const close = ease(clamp((t - 5*BAR)/0.6)) * (1 - ease(clamp((t - 7*BAR)/0.6)));
+  const zoom = 1 + 0.04*downbeat + 0.012*onBeat + close*0.35 + finale*0.25 + t*0.003;
+  g.setTransform(1,0,0,1,0,0);
+  g.fillStyle = '#000'; g.fillRect(0,0,W,H);
+  g.save();
+  const fx = W*0.5, fy = GROUND - 650*(close*0.6 + finale*0.5) - 200;
+  g.translate(fx, fy); g.scale(zoom, zoom); g.translate(-fx, -fy);
+  g.translate((Math.sin(t*1.3)*6), Math.sin(t*0.9)*4);
+
+  sky(t);
+  // moon behind clouds
+  g.fillStyle = 'rgba(255,240,230,0.08)'; g.beginPath(); g.arc(800, 360, 150, 0, Math.PI*2); g.fill();
+  buildings(far, scroll*0.2, GROUND - 120, '#0e0a17', 0.35, t);
+  buildings(mid, scroll*0.5, GROUND, '#08060c', 0.85, t);
+  // fog
+  const fog = g.createLinearGradient(0, GROUND-500, 0, GROUND);
+  fog.addColorStop(0,'rgba(60,20,40,0)'); fog.addColorStop(1,'rgba(90,20,40,0.45)');
+  g.fillStyle = fog; g.fillRect(0, GROUND-500, W, 500);
+  street(t, scroll, onBeat);
+  lampposts(scroll, t);
+  figure(t, W*0.5, 1.0, maskT);
+  rain(t, 0.18, 1);
+  g.restore();
+
+  // color grade + beat flash
+  g.fillStyle = `rgba(229,0,28,${0.10*downbeat})`; g.fillRect(0,0,W,H);
+  halftone(0.06 + 0.06*downbeat, '#000');
+  // vignette
+  const vg = g.createRadialGradient(W/2, H*0.55, H*0.25, W/2, H*0.55, H*0.8);
+  vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,'rgba(0,0,0,0.75)');
+  g.fillStyle = vg; g.fillRect(0,0,W,H);
+
+  // intro title card (bar 0)
+  if (t < BAR + 0.3){
+    const a = clamp(t/0.6) * (1 - clamp((t - BAR + 0.4)/0.5));
+    g.save(); g.globalAlpha = a; g.textAlign = 'center';
+    g.font = 'bold 46px "DejaVu Sans Mono"'; g.fillStyle = '#fff';
+    g.fillText('2:47 AM  ·  RAIN', W/2, 360);
+    g.fillStyle = RED; g.fillRect(W/2 - 170, 390, 340, 6);
+    g.font = 'italic 40px "DejaVu Serif"'; g.fillStyle = 'rgba(255,255,255,0.8)';
+    g.fillText('another night of pretending', W/2, 460);
+    g.restore();
+  }
+
+  lyric(t);
+  slash(t);
+
+  // letterbox bars snap in for the finale
+  const lb = ease(clamp((t - 9*BAR)/0.4)) * 150;
+  g.fillStyle = '#000'; g.fillRect(0,0,W,lb); g.fillRect(0,H-lb,W,lb);
+  // fade out
+  const fo = clamp((t - (DURATION - 1.0)) / 1.0);
+  if (fo > 0){ g.fillStyle = `rgba(0,0,0,${fo})`; g.fillRect(0,0,W,H); }
+  // film grain
+  const gr = rng(Math.floor(t*24)*7919+1);
+  g.fillStyle = 'rgba(255,255,255,0.035)';
+  for (let i = 0; i < 900; i++) g.fillRect(gr()*W, gr()*H, 2, 2);
+}
+
+window.render = render; window.DURATION = DURATION;
+// live preview when opened directly
+if (!location.search.includes('capture')){
+  c.style.width = '540px'; c.style.height = '960px';
+  const st = performance.now();
+  (function loop(){ render(((performance.now()-st)/1000) % DURATION); requestAnimationFrame(loop); })();
+}
+</script>
+</body></html>
