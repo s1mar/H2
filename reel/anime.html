@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Beneath the rain (anime)</title>
+<style>html,body{margin:0;background:#000}canvas{display:block;width:540px;height:960px}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+// ===== Timing =====
+const BPM = 75, BEAT = 60 / BPM, BAR = BEAT * 4;
+const DURATION = BAR * 11 + 1;
+const W = 1080, H = 1920;
+const c = document.getElementById('c'), g = c.getContext('2d');
+g.imageSmoothingQuality = 'high';
+function rng(seed){ return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = rng(1337);
+const clamp = (x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const ease = x => 1 - Math.pow(1 - clamp(x), 3);
+const smooth = x => { x = clamp(x); return x*x*(3-2*x); };
+const back = x => { x = clamp(x); const s = 2.2; return 1 + (s+1)*Math.pow(x-1,3) + s*Math.pow(x-1,2); };
+const RED = '#e5001c', INK = '#0a0a0c';
+// ===== Lyrics (original lines) =====
+// each: [startBar, lines]
+const LYRICS = [
+  [1, ['I WEAR A FACE', "THAT ISN'T MINE"]],
+  [3, ['SMILE FOR THE CROWD', 'DROWN IN THE NOISE']],
+  [5, ['BUT THE RAIN', 'SEES THROUGH ME']],
+  [7, ['ONE DAY', "I'LL TAKE IT OFF"]],
+  [9, ['WHO ARE YOU', 'BENEATH IT?']],
+];
+const FONTS = ['900 {s}px "DejaVu Sans"', 'bold {s}px "DejaVu Serif"', 'bold {s}px "DejaVu Sans Mono"', 'bold italic {s}px "DejaVu Serif"'];
+const tileStyle = {};
+function tileFor(key){
+  if (tileStyle[key]) return tileStyle[key];
+  const r = rng([...key].reduce((a,ch)=>a*31+ch.charCodeAt(0)|0, 17));
+  const k = r();
+  const st = {
+    font: FONTS[Math.floor(r()*FONTS.length)],
+    bg: k < 0.45 ? '#fff' : k < 0.8 ? INK : RED,
+    rot: (r()-0.5)*0.35, dy: (r()-0.5)*24, scale: 0.85 + r()*0.35,
+  };
+  st.fg = st.bg === '#fff' ? (r()<0.5?INK:RED) : '#fff';
+  return tileStyle[key] = st;
+}
+
+// Ransom-note lyrics: every letter lands on an 8th note.
+function lyric(t){
+  for (const [bar, lines] of LYRICS){
+    const t0 = bar * BAR, end = t0 + BAR*2 - 0.15;
+    const isLast = bar === 9;
+    if (t < t0 - 0.1 || (!isLast && t > end + 0.4)) continue;
+    const outP = isLast ? 0 : clamp((t - end) / 0.35);
+    lines.forEach((line, li) => {
+      const lineStart = t0 + li * BAR;       // 2nd line drops one bar later
+      const size = line.length > 14 ? 92 : 118;
+      const chars = [...line];
+      // measure
+      const widths = chars.map((ch, i) => { const st = tileFor(bar+'-'+li+'-'+i); g.font = st.font.replace('{s}', size*st.scale); return ch === ' ' ? size*0.35 : g.measureText(ch).width + 26; });
+      const total = widths.reduce((a,b)=>a+b, 0);
+      const fit = Math.min(1, 940/total);
+      let x = W/2 - total*fit/2;
+      const baseY = 380 + li * 170;
+      const step = BEAT / 2;                 // 8th notes
+      const perChar = Math.min(step, (BAR*0.9) / chars.length);
+      chars.forEach((ch, i) => {
+        const w = widths[i];
+        const appear = lineStart + i * perChar;
+        const p = (t - appear) / 0.18;
+        if (p > 0 && ch !== ' '){
+          const st = tileFor(bar+'-'+li+'-'+i);
+          const sc = back(p) * (1 - outP);
+          const fs = size*st.scale;
+          g.save();
+          g.translate(x + w*fit/2 + outP * (li ? 1 : -1) * 900, baseY + st.dy);
+          g.rotate(st.rot + (1-ease(p))*0.6);
+          g.scale(sc*fit, sc*fit);
+          g.font = st.font.replace('{s}', fs);
+          g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(-w/2 + 8, -fs*0.62 + 10, w - 4, fs*1.12);
+          g.fillStyle = st.bg; g.fillRect(-w/2 + 2, -fs*0.62, w - 4, fs*1.12);
+          if (st.bg !== '#fff'){ g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(-w/2 + 2, -fs*0.62, w-4, fs*1.12); }
+          g.fillStyle = st.fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.fillText(ch, 0, fs*0.02);
+          g.restore();
+        }
+        x += w*fit;
+      });
+    });
+  }
+}
+
+// Diagonal red slash wipe between phrases
+function slash(t){
+  for (const bar of [1,3,5,7,9]){
+    const p = (t - (bar*BAR - 0.25)) / 0.5;
+    if (p <= 0 || p >= 1) continue;
+    const x = -W*0.6 + p * W*2.4;
+    g.save(); g.translate(x, H/2); g.rotate(-0.38);
+    g.fillStyle = RED; g.fillRect(-160, -H, 320, H*2);
+    g.fillStyle = INK; g.fillRect(170, -H, 40, H*2);
+    g.fillStyle = '#fff'; g.fillRect(-200, -H, 22, H*2);
+    g.restore();
+  }
+}
+
+</script>
+<script src="anime_main.js"></script>
+</body></html>
