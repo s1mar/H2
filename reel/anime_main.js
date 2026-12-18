@@ -2,7 +2,7 @@
 function hud(t){
   const mins = 17*60 + 12 + (t / DURATION) * (6*60 + 36);
   const hh = String(Math.floor(mins/60)).padStart(2,'0'), mm = String(Math.floor(mins%60)).padStart(2,'0');
-  const x = 60, y = H - 370;
+  const x = 60, y = 170;
   g.save(); g.globalAlpha = clamp(t/1.2) * (1 - clamp((t - 9*BAR)/0.5));
   g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(x, y, 150, 100);
   g.strokeRect(x+22, y+26, 106, 40); g.beginPath(); g.arc(x+50, y+46, 10, 0, 7); g.arc(x+100, y+46, 10, 0, 7); g.stroke();
@@ -25,11 +25,12 @@ function cover(img, a, z = 1, px = 0, py = 0){
 
 // tinted sprite: lighting matched to the background
 const tintCanvas = document.createElement('canvas'), tctx = tintCanvas.getContext('2d');
-function sprite(img, x, y, h, tint, tintA, alpha = 1, flipRim = null){
+function sprite(img, x, y, h, tint, tintA, alpha = 1, flipRim = null, topFade = 0){
   if (!img) return;
   const s = h / img.height, w = img.width * s;
   tintCanvas.width = Math.ceil(w); tintCanvas.height = Math.ceil(h);
   tctx.clearRect(0,0,w,h); tctx.globalCompositeOperation = 'source-over'; tctx.drawImage(img, 0, 0, w, h);
+  if (topFade > 0){ const fg = tctx.createLinearGradient(0,0,0,h*topFade); fg.addColorStop(0,'rgba(0,0,0,1)'); fg.addColorStop(1,'rgba(0,0,0,0)'); tctx.globalCompositeOperation = 'destination-out'; tctx.fillStyle = fg; tctx.fillRect(0,0,w,h*topFade); }
   if (tintA > 0){ tctx.globalCompositeOperation = 'source-atop'; tctx.globalAlpha = tintA; tctx.fillStyle = tint; tctx.fillRect(0,0,w,h); tctx.globalAlpha = 1; }
   g.save(); g.globalAlpha = alpha;
   if (flipRim){ g.shadowColor = flipRim; g.shadowBlur = 30; }
@@ -77,23 +78,25 @@ function render(t){
     const bob = Math.abs(Math.sin(beatPos * Math.PI)) * 10;
     const tint = night > 0.5 ? '#1a1030' : '#ff9a70';
     const tintA = night > 0.5 ? 0.35*night : 0.12*(1 - night);
-    sprite(fr, W*0.48, H*0.86 - bob, H*0.62, tint, tintA, 1, night > 0.6 ? 'rgba(255,40,70,0.6)' : null);
+    const sh = H*0.74, feet = H*0.92;                    // walk frames: feet sit at y=1133 of 1216
+    sprite(fr, W*0.46, feet + sh*(1216-1133)/1216 - bob, sh, tint, tintA, 1, night > 0.6 ? 'rgba(255,40,70,0.55)' : null);
     rain(t, rainA);
   }
   // close-up shots
   if (close > 0){
     g.save(); g.globalAlpha = close;
     const cz = 1.05 + 0.08*smooth((t - 5*BAR)/(2*BAR)) + 0.1*fin;
-    cover(IMG.bg_closeup_night || IMG.bg_night_rain, 1, cz, 0, 0);
+    g.save(); g.filter = 'blur(14px) brightness(0.8)'; cover(IMG.bg_night_rain, 1, cz*1.1, 0.3, 0); g.restore();
+    g.save(); g.globalCompositeOperation = 'screen'; cover(IMG.bg_closeup_night, 0.55, cz, 0, 0); g.restore();
     const reveal = smooth((t - (9*BAR + BEAT*1.5)) / (BEAT*1.2));
-    const faceH = H*0.62 * (1 + 0.06*fin + 0.04*smooth((t - 5*BAR)/(2*BAR)));
-    sprite(IMG.face_mask, W*0.5, H*0.98, faceH, '#1a1030', 0.18, 1 - reveal);
-    sprite(IMG.face_nomask, W*0.5, H*0.98, faceH, '#1a1030', 0.18, reveal);
+    const faceH = H*0.56 * (1 + 0.06*fin + 0.04*smooth((t - 5*BAR)/(2*BAR)));
+    sprite(IMG.face_mask, W*0.5, H*1.0, faceH, '#1a1030', 0.15, 1 - reveal, null, 0.22);
+    sprite(IMG.face_nomask, W*0.5, H*1.0, faceH, '#1a1030', 0.15, reveal, null, 0.22);
     // mask falls away
     if (IMG.mask_alone && reveal > 0 && reveal < 1.2){
       const f = clamp((t - (9*BAR + BEAT*1.5)) / (BEAT*3));
-      g.save(); g.globalAlpha = 1 - f; g.translate(W*0.62 + f*120, H*0.48 + f*f*1400); g.rotate(f*2.5);
-      const mw = 320; g.drawImage(IMG.mask_alone, -mw/2, -mw*IMG.mask_alone.height/IMG.mask_alone.width/2, mw, mw*IMG.mask_alone.height/IMG.mask_alone.width);
+      g.save(); g.globalAlpha = 1 - f; g.translate(W*0.5 + f*160, H*0.62 + f*f*1400); g.rotate(f*2.5);
+      const mw = 420; g.drawImage(IMG.mask_alone, -mw/2, -mw*IMG.mask_alone.height/IMG.mask_alone.width/2, mw, mw*IMG.mask_alone.height/IMG.mask_alone.width);
       g.restore();
     }
     rain(t, 1, 0.1);
