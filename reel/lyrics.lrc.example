@@ -1,0 +1,6 @@
+# Copy this file to lyrics.lrc and paste the song's timed lyrics (LRC format) below.
+# [clip:mm:ss.xx] = where your Instagram clip starts in the song; times are shifted by it.
+# Each line: [mm:ss.xx]text   (time in the song, not in the video)
+[clip:00:00.00]
+[00:12.00]your first line here
+[00:16.50]your next line here
